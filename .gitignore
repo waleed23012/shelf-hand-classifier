@@ -7,3 +7,13 @@ dataset*/
 *.npy
 
 data/raw/
+
+# Terraform: state lives in Azure Storage, never in Git
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+plan.txt
+comment.md
+crash.log
+infra/state/.env
