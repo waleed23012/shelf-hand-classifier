@@ -138,3 +138,26 @@ docker run --rm -p 8000:8000 shelf-hand-classifier
 * Confidences cluster near 50%, so the `REVIEW` threshold should be tuned on
   held-out data rather than fixed at 0.7.
 * MERL Shopping is licensed for non-commercial research only.
+
+## Lab 4: infrastructure as code (Terraform)
+
+The deployment is described in [`infra/`](infra/) and runs locally on Docker
+(the instructor allowed a local setup instead of Azure).
+
+| File | What it holds |
+|---|---|
+| `infra/providers.tf` | Docker provider and the remote state backend (Postgres, with locking) |
+| `infra/variables.tf` | Names, image tag, port, memory, and the `owner`/`course`/`lab` tags |
+| `infra/main.tf` | Network, image (by commit SHA) and the API container with a `/health` check |
+| `infra/outputs.tf` | URL, health URL, image, container ID |
+| `infra/state/` | One-time setup of the state server (not managed by Terraform) |
+| `.github/workflows/infra.yml` | PR: fmt, validate, Trivy scan, plan posted on the PR. Merge: apply + `/health` |
+
+```powershell
+# one time: start the state server and save PG_CONN_STR for your user
+powershell -ExecutionPolicy Bypass -File infra\state\setup.ps1
+cd infra
+terraform init
+terraform plan
+terraform apply
+```

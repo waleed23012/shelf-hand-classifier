@@ -1,0 +1,28 @@
+# Remote Terraform state server, run once and left running:
+#   docker compose -f infra/state/docker-compose.yml --env-file infra/state/.env up -d
+#
+# Terraform's "pg" backend stores the state in this Postgres and uses a
+# Postgres advisory lock, so two applies can never write at the same time.
+# This is NOT managed by Terraform, so `terraform destroy` never deletes
+# the state it is using. The password lives in infra/state/.env (gitignored).
+services:
+  tfstate:
+    image: postgres:17-alpine
+    container_name: tfstate-postgres
+    environment:
+      POSTGRES_USER: terraform
+      POSTGRES_PASSWORD: ${TFSTATE_PG_PASSWORD:?set it in infra/state/.env}
+      POSTGRES_DB: terraform_state
+    ports:
+      - "127.0.0.1:5432:5432" # only reachable from this machine
+    volumes:
+      - tfstate-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    labels:
+      owner: waleed
+      course: AI381
+      lab: lab4
+      purpose: tfstate
+
+volumes:
+  tfstate-data:
