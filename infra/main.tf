@@ -34,6 +34,8 @@ resource "docker_container" "api" {
   image   = docker_image.api.image_id
   restart = "unless-stopped" # self-healing: Docker restarts it if it crashes
   memory  = var.memory_mb
+  # Docker's own default (memory x 2), written out so plan shows no false drift.
+  memory_swap = var.memory_mb * 2
 
   env = [
     "REVIEW_THRESHOLD=${var.review_threshold}",
@@ -54,7 +56,7 @@ resource "docker_container" "api" {
     test         = ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
     interval     = "30s"
     timeout      = "5s"
-    start_period = "60s"
+    start_period = "1m0s" # Docker reports durations as Go strings, so "60s" would always show a diff
     retries      = 3
   }
 
