@@ -7,3 +7,7 @@ host_port = 8080
 
 # Change this through a pull request to practise Task 5.
 memory_mb = 2048
+
+# Task 5: small change through a PR. Raise the confidence needed before the
+# API answers HOLDING/EMPTY on its own (below it, a person reviews).
+review_threshold = "0.75"
