@@ -217,7 +217,7 @@ merge it; it is never printed or committed.
 |---|---|
 | `src/app/main.py` | Prometheus metrics + `/metrics` endpoint |
 | `deploy/base/namespace.yaml` | `shelf` namespace, Pod Security Admission `restricted` |
-| `deploy/base/deployment.yaml` | 2 replicas, non-root, read-only rootfs, no caps, probes, requests/limits |
+| `deploy/base/deployment.yaml` | non-root, read-only rootfs, no caps, probes, requests/limits (HPA owns replicas) |
 | `deploy/base/service.yaml` | ClusterIP 80 → container port 8000 |
 | `deploy/base/hpa.yaml` | HPA v2, 2–4 replicas on 60% CPU; minikube `metrics-server` |
 | `deploy/base/gateway.yaml` | Envoy Gateway `Gateway` + `HTTPRoute` for `shelf-api` |
@@ -225,6 +225,7 @@ merge it; it is never printed or committed.
 | `deploy/base/kustomization.yaml` | Image name + tag (CI rewrites `newTag` only) |
 | `deploy/platform/gatewayclass.yaml` | Envoy Gateway `GatewayClass` `eg` |
 | `deploy/argocd/application.yaml` | Argo CD Applications `shelf-api` and `shelf-slo` |
+| `deploy/argocd/minikube-gateway-health.yaml` | Optional `argocd-cm` patch so Argo shows the minikube Gateway Healthy |
 | `.github/workflows/gitops-bump.yml` | Post-CI commit that bumps the image tag |
 | `monitoring/values.yaml` | Slim kube-prometheus-stack values for a 6 GB node |
 | `monitoring/slo-rules.yaml` | SLO recording rules + availability and latency alerts |
@@ -257,6 +258,12 @@ merge it; it is never printed or committed.
   Writable `/tmp` is an `emptyDir` (for Hugging Face / XDG caches).
 * **HPA**: min 2, max 4, target 60% CPU utilization. Capped at 4 because each
   pod holds its own DINOv2 weights and the lab cluster is one 6 GB node.
+  `spec.replicas` is **omitted** from the Deployment: the HPA owns the replica
+  count. The first load test kept `replicas: 2` in Git, and Argo CD's
+  `selfHeal` reverted every HPA scale-up back to 2 (new pods killed within 2 s,
+  ~1% of requests failed). After removing the field the HPA scales 2 → 4 and
+  Argo leaves the replica count alone (see
+  [`reports/loadtest_results.md`](reports/loadtest_results.md)).
 * **Rollout**: `maxUnavailable: 0`, `maxSurge: 1`, so a bad version never
   takes a healthy pod away before its replacement is ready.
 
@@ -279,6 +286,12 @@ helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
 kubectl create namespace argocd
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.4/manifests/install.yaml
 kubectl apply -f deploy/argocd/application.yaml
+
+# Optional (minikube only): Envoy Gateway has no LoadBalancer address here, so
+# Argo CD's built-in Gateway health check would keep the app "Progressing".
+# This patch marks the Gateway Healthy once its listener is programmed.
+kubectl -n argocd patch cm argocd-cm --type merge \
+  --patch-file deploy/argocd/minikube-gateway-health.yaml
 ```
 
 ### Demo access
@@ -300,8 +313,9 @@ kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
 # Prometheus (Status -> Targets: shelf/shelf-api; Alerts: shelf-api-slo)
 kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
 
-# Argo CD UI
-kubectl -n argocd port-forward svc/argocd-server 8080:443
+# Argo CD UI: https://localhost:8443 (port 8080 is already the Envoy forward)
+kubectl -n argocd port-forward svc/argocd-server 8443:443
+# user admin; password:
 kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath="{.data.password}" | base64 -d
 ```
@@ -326,6 +340,10 @@ kubectl -n argocd get secret argocd-initial-admin-secret \
 ### Load test
 
 ```bash
+# Option A: k6 binary, with the Envoy port-forward from "Demo access" running
+cd loadtest && URL=http://localhost:8080 k6 run k6.js
+
+# Option B: k6 in Docker (Docker Desktop resolves host.docker.internal)
 docker run --rm -v "$PWD/loadtest:/loadtest" -e URL=http://host.docker.internal:8080 \
   grafana/k6 run /loadtest/k6.js
 ```
@@ -333,21 +351,32 @@ docker run --rm -v "$PWD/loadtest:/loadtest" -e URL=http://host.docker.internal:
 30 s ramp to 2 VUs, 2 min at 4 VUs, 30 s ramp down. Thresholds:
 `http_req_failed < 1%`, `http_req_duration p(95) < 2000 ms`. Watch the HPA with
 `kubectl -n shelf get hpa -w` and the dashboard at
-`http://localhost:3000/d/shelf-hand-api`.
+`http://localhost:3000/d/shelf-hand-api`. Results and the HPA/Argo CD lesson
+from the first run are in [`reports/loadtest_results.md`](reports/loadtest_results.md).
 
 ### GitOps bad-rollout exercise
 
-1. Break a request path on a branch (e.g. raise an exception in `/predict`),
-   open a PR. CI must pass for the PR to merge, so for a quick demo either
-   disable the failing test locally in the branch or make a change CI accepts
-   that still 500s at runtime.
-2. Merge → CI builds and pushes the bad tag → `gitops-bump` commits the new
-   `newTag` → Argo CD syncs → new pod becomes Ready only after `/health`
-   responds, old pods stay (maxUnavailable 0) until then; if the bug is in
-   `/predict`, `/health` still passes and the new pod takes traffic: Grafana
-   error-rate panel rises, `ShelfApiAvailabilitySLOBreach` fires in Prometheus.
-3. Roll back with `git revert <bump-commit>`; Argo CD syncs the previous tag
-   and the error rate drops. Run `kubectl -n shelf rollout status deploy/shelf-api`.
+The point is to show that a bad change is caught by Kubernetes and fixed in
+Git, not by hand:
+
+1. On a branch, break the `readinessProbe` path in `deploy/base/deployment.yaml`
+   (`/health` → `/healthz`, which returns 404) and open a PR titled
+   `deploy: bad rollout demo - wrong readiness probe path`. The `deploy: `
+   prefix makes `gitops-bump.yml` skip the merge commit, so no image is built
+   for the bad change — only the manifest changes.
+2. Merge and let Argo CD sync (hard refresh or wait one poll). The new pod
+   starts and `/healthz` returns 404, so it stays `0/1 Running`:
+   `kubectl -n shelf get pods` shows the old pods `1/1` and the new one
+   unready; `kubectl -n shelf describe pod <new-pod>` shows
+   `Readiness probe failed: HTTP probe failed with statuscode: 404`. Because
+   `maxUnavailable: 0`, the rollout does not proceed and the Service keeps
+   routing only to the healthy old pods — `/health` and `/predict` through the
+   Gateway still return 200.
+3. Roll back in Git: `git revert <bad-commit>` on a new branch, open a PR,
+   merge. Argo CD syncs the previous pod template, the unready pod goes away
+   and the Deployment is back to 2/2 Ready. (The revert commit is a normal
+   code commit, so CI builds it and `gitops-bump` later bumps to it; the code
+   is identical to the previous good version.)
 
 ### Drift
 
