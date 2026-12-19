@@ -98,7 +98,7 @@ def extract_features(images: list[Image.Image], model) -> pd.DataFrame:
     probs = model.classifier.predict_proba(embeddings)
     holding_idx = model.labels.index("holding")
     rows = []
-    for row, p in zip(stats, probs):
+    for row, p in zip(stats, probs, strict=True):
         row["prob_holding"] = round(float(p[holding_idx]), 6)
         row["confidence"] = round(float(p.max()), 6)
         rows.append(row)
