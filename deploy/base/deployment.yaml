@@ -34,10 +34,18 @@ spec:
             - {name: HOME, value: /tmp}
             - {name: XDG_CACHE_HOME, value: /tmp/cache}
             - {name: TMPDIR, value: /tmp}
+            # Without this PyTorch sees the host's 16 cores and starts 8 threads
+            # inside a 1-CPU cgroup: ~14 s per image from thread thrashing instead
+            # of ~0.9 s with one thread (measured on the lab cluster).
+            - {name: OMP_NUM_THREADS, value: "1"}
+            - {name: MKL_NUM_THREADS, value: "1"}
+            - {name: OPENBLAS_NUM_THREADS, value: "1"}
           resources:
-            # DINOv2-base + PyTorch need ~0.8-1 GiB resident, mostly model weights.
-            requests: {cpu: 250m, memory: 768Mi}
-            limits: {cpu: "1", memory: 1536Mi}
+            # Measured on the cluster: ~390 MiB resident per idle/warm pod.
+            # Requests of 512Mi let all 4 HPA pods (plus one rollout surge pod)
+            # fit on the 8 GiB node next to monitoring and Argo CD.
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
           startupProbe:
             # Model load takes 10-40 s on CPU: allow up to 5 min before liveness starts.
             httpGet: {path: /health, port: http}
