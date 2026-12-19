@@ -1,0 +1,36 @@
+name: gitops-bump
+
+# After CI succeeds on main, write the new image tag into deploy/base/kustomization.yaml.
+# Argo CD sees that one commit and rolls the new image out by itself.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN || github.token }}
+      - name: Point deploy/ at the new image
+        run: |
+          SHA="${{ github.event.workflow_run.head_sha }}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # CI tags the image with the full commit SHA and bakes the same SHA into
+          # the image (GIT_SHA -> /health.model_version), so the tag must be exact.
+          sed -i -E "s#^(\s*newName:).*#\1 ${IMAGE}#; s#^(\s*newTag:).*#\1 ${SHA}#" deploy/base/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: shelf-hand-classifier ${SHA::7}" || echo "nothing to change"
+          git push

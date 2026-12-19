@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shelf
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+  - gateway.yaml
+  - servicemonitor.yaml
+images:
+  - name: shelf-hand-classifier
+    newName: ghcr.io/waleed23012/shelf-hand-classifier
+    # CI updates only newTag: one commit per release (see .github/workflows/gitops-bump.yml).
+    newTag: 936b37994f6c2ce90507429df8d6269e94f1fd02

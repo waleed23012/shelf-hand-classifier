@@ -161,3 +161,188 @@ terraform init
 terraform plan
 terraform apply
 ```
+
+## Lab 5: Kubernetes, GitOps, observability, drift and cost
+
+The same model from Labs 2–4, now deployed to Kubernetes with probes, resource
+limits, autoscaling, automated GitOps rollouts and Prometheus/Grafana
+observability. Everything here was run on a local `minikube` cluster; `COST.md`
+estimates the equivalent Azure bill.
+
+### How a release flows
+
+```
+git push main ──► CI (.github/workflows/ci.yml)
+                   lint + pytest ─► build image (GIT_SHA baked in)
+                   ─► Trivy gate ─► push ghcr.io/...:<full SHA>
+                                      │
+                                      ▼
+                   gitops-bump.yml (workflow_run after CI succeeds)
+                   rewrites deploy/base/kustomization.yaml newTag
+                                      │
+                                      ▼
+                   Argo CD sees the commit, applies deploy/base
+                   (Deployment, Service, HPA, Gateway API, ServiceMonitor)
+```
+
+1. **CI** (`.github/workflows/ci.yml`) builds the image with
+   `--build-arg GIT_SHA=${{ github.sha }}`. `/health` returns it as
+   `model_version`, `/metrics` exposes it as the
+   `shelf_model_info{version="<sha>"}` gauge, so a running pod can be tied back
+   to the exact commit.
+2. **GitOps bump** (`.github/workflows/gitops-bump.yml`) runs after CI succeeds
+   on `main`, writes the full commit SHA into `deploy/base/kustomization.yaml`
+   and commits. It prefers the `GITOPS_TOKEN` secret (or uses the workflow
+   token when allowed by repo settings).
+3. **Argo CD** (`deploy/argocd/application.yaml`) has two Applications:
+   `shelf-api` (`deploy/base`) and `shelf-slo` (`monitoring`, the PrometheusRule).
+   Both auto-sync with `selfHeal` and `prune`.
+4. **Rollback** is just `git revert` of the bump commit — Argo CD rolls the
+   Deployment back to the previous SHA. Nothing is ever `kubectl apply`-ed by hand.
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| `src/app/main.py` | Prometheus metrics + `/metrics` endpoint |
+| `deploy/base/namespace.yaml` | `shelf` namespace, Pod Security Admission `restricted` |
+| `deploy/base/deployment.yaml` | 2 replicas, non-root, read-only rootfs, no caps, probes, requests/limits |
+| `deploy/base/service.yaml` | ClusterIP 80 → container port 8000 |
+| `deploy/base/hpa.yaml` | HPA v2, 2–4 replicas on 60% CPU; minikube `metrics-server` |
+| `deploy/base/gateway.yaml` | Envoy Gateway `Gateway` + `HTTPRoute` for `shelf-api` |
+| `deploy/base/servicemonitor.yaml` | Prometheus scrapes `/metrics` every 15 s |
+| `deploy/base/kustomization.yaml` | Image name + tag (CI rewrites `newTag` only) |
+| `deploy/platform/gatewayclass.yaml` | Envoy Gateway `GatewayClass` `eg` |
+| `deploy/argocd/application.yaml` | Argo CD Applications `shelf-api` and `shelf-slo` |
+| `.github/workflows/gitops-bump.yml` | Post-CI commit that bumps the image tag |
+| `monitoring/values.yaml` | Slim kube-prometheus-stack values for a 6 GB node |
+| `monitoring/slo-rules.yaml` | SLO recording rules + availability and latency alerts |
+| `monitoring/dashboard.json` | Grafana dashboard (importable JSON) |
+| `loadtest/k6.js` + `sample_hand.jpg` | k6 load test against `POST /predict` |
+| `drift/drift_report.py` | Evidently drift report generator |
+| `drift/reference_features.csv` | Committed reference features (raw data is git-ignored) |
+| `reports/drift_report.html` | Generated drift report |
+| `reports/drift_findings.md` | Summary of the drift result and what to do |
+| `COST.md` | Azure cost estimate vs. local cluster |
+| `requirements-mlops.txt` | Extra packages for the drift script (not in the image) |
+
+### Probes, resources and security
+
+* **Probes** all hit `GET /health`. `startupProbe` allows up to 5 minutes
+  (`periodSeconds: 5`, `failureThreshold: 60`) because loading DINOv2 on CPU
+  takes tens of seconds; readiness and liveness only start after it passes.
+  Readiness controls Service endpoints; liveness restarts a hung process.
+* **Resources**: requests `250m` / `768Mi`, limits `1` CPU / `1536Mi`. DINOv2
+  (base, ~86M params) plus PyTorch and FastAPI need ~0.7–1 GiB resident, so the
+  limit is sized to avoid OOM kills while requests let two pods share a node.
+* **Security**: non-root uid/gid `10001`, `allowPrivilegeEscalation: false`,
+  `readOnlyRootFilesystem: true`, all capabilities dropped, `seccompProfile:
+  RuntimeDefault`, namespace enforces the `restricted` Pod Security Standard.
+  Writable `/tmp` is an `emptyDir` (for Hugging Face / XDG caches).
+* **HPA**: min 2, max 4, target 60% CPU utilization. Capped at 4 because each
+  pod holds its own DINOv2 weights and the lab cluster is one 6 GB node.
+* **Rollout**: `maxUnavailable: 0`, `maxSurge: 1`, so a bad version never
+  takes a healthy pod away before its replacement is ready.
+
+### Bring it up (from scratch)
+
+```bash
+minikube start --driver=docker --cpus=4 --memory=6g --addons=metrics-server
+
+# Envoy Gateway (Gateway API controller + CRDs)
+helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+  --version v1.9.2 -n envoy-gateway-system --create-namespace --wait
+kubectl apply -f deploy/platform/gatewayclass.yaml
+
+# Prometheus + Grafana (ServiceMonitor/PrometheusRule CRDs included)
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring --create-namespace -f monitoring/values.yaml --wait
+
+# Argo CD
+kubectl create namespace argocd
+kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.4/manifests/install.yaml
+kubectl apply -f deploy/argocd/application.yaml
+```
+
+### Demo access
+
+```bash
+# API through the Envoy Gateway
+kubectl -n shelf port-forward svc/shelf-gateway 8080:80      # see note below
+curl http://localhost:8080/health
+curl -F "file=@loadtest/sample_hand.jpg;type=image/jpeg" http://localhost:8080/predict
+curl http://localhost:8080/metrics | grep -E 'http_requests_total|hand_decisions_total'
+
+# Grafana (dashboard: Dashboards -> Shelf Hand Classifier)
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+# admin / change-me-in-class  (lab-only password from monitoring/values.yaml)
+
+# Prometheus (Status -> Targets: shelf/shelf-api; Alerts: shelf-api-slo)
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+
+# Argo CD UI
+kubectl -n argocd port-forward svc/argocd-server 8080:443
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 -d
+```
+
+> The exact Envoy proxy Service name is created by Envoy Gateway; find it with
+> `kubectl -n shelf get svc -l gateway.envoyproxy.io/owning-gateway-name=shelf-gateway`.
+
+### SLO
+
+* **Availability**: ≥ 99% of `POST /predict` requests are non-5xx, over 5 min.
+  Alert `ShelfApiAvailabilitySLOBreach` fires after 2 min below 99%.
+* **Latency**: p95 of `POST /predict` ≤ 2 s over 5 min. Alert
+  `ShelfApiLatencySLOBreach` fires after 2 min above 2 s.
+* Why 2 s: CPU-only DINOv2 inference measures ~0.2–0.4 s per 200×200 crop on
+  the dev machine; under CPU throttling on the cluster we allow 2 s at p95.
+  (The 300 ms example from the lab starter is for a tabular churn model and
+  would be unrealistic for a vision transformer without a GPU.)
+
+### Load test
+
+```bash
+docker run --rm -v "$PWD/loadtest:/loadtest" -e URL=http://host.docker.internal:8080 \
+  grafana/k6 run /loadtest/k6.js
+```
+
+30 s ramp to 2 VUs, 2 min at 4 VUs, 30 s ramp down. Thresholds:
+`http_req_failed < 1%`, `http_req_duration p(95) < 2000 ms`. Watch the HPA with
+`kubectl -n shelf get hpa -w` and the dashboard at
+`http://localhost:3000/d/shelf-hand-api`.
+
+### GitOps bad-rollout exercise
+
+1. Break a request path on a branch (e.g. raise an exception in `/predict`),
+   open a PR. CI must pass for the PR to merge, so for a quick demo either
+   disable the failing test locally in the branch or make a change CI accepts
+   that still 500s at runtime.
+2. Merge → CI builds and pushes the bad tag → `gitops-bump` commits the new
+   `newTag` → Argo CD syncs → new pod becomes Ready only after `/health`
+   responds, old pods stay (maxUnavailable 0) until then; if the bug is in
+   `/predict`, `/health` still passes and the new pod takes traffic: Grafana
+   error-rate panel rises, `ShelfApiAvailabilitySLOBreach` fires in Prometheus.
+3. Roll back with `git revert <bump-commit>`; Argo CD syncs the previous tag
+   and the error rate drops. Run `kubectl -n shelf rollout status deploy/shelf-api`.
+
+### Drift
+
+```bash
+pip install -r requirements-mlops.txt   # evidently + pandas 2.x (dev only)
+python drift/drift_report.py --rebuild-reference   # needs data/raw/dataset
+python drift/drift_report.py                         # reuses committed reference
+```
+
+The report compares 8 features (image brightness/contrast/saturation/
+sharpness/size and model `prob_holding`/`confidence`) between 150 training
+crops and 150 crops from a simulated new store (dark, washed out, blurry).
+Result: dataset drift detected, 8/8 features drifted; details and actions in
+[`reports/drift_findings.md`](reports/drift_findings.md).
+
+### Cost
+
+See [`COST.md`](COST.md): Azure Retail Prices (eastus, Dec 2026) give
+≈ $198/month for AKS (2 × D2as_v5, always on) vs ≈ $5–49/month for Container
+Apps scaled to zero, plus the trade-offs.

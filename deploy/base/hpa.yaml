@@ -1,0 +1,15 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shelf-api
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: shelf-api}
+  minReplicas: 2
+  # Capped at 4 (not 6): each pod holds a DINOv2 model in memory and the
+  # single 6 GB minikube node also runs Prometheus, Grafana, Argo CD and Envoy.
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 60}
