@@ -82,7 +82,27 @@ jobs:
         if: steps.pr.outputs.opened == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITOPS_TOKEN }}
-        run: gh pr checks "${{ steps.pr.outputs.url }}" --watch --fail-fast --interval 20
+        run: |
+          # A brand-new PR has no check runs for the first few seconds, and
+          # `gh pr checks --watch` exits 1 immediately with "no checks reported".
+          # Poll until checks appear (or finish), then watch them to completion.
+          URL="${{ steps.pr.outputs.url }}"
+          for attempt in $(seq 1 24); do
+            code=0
+            out=$(gh pr checks "$URL" 2>&1) || code=$?
+            if echo "$out" | grep -q "no checks reported"; then
+              sleep 10
+              continue
+            fi
+            if [ "$code" -eq 0 ]; then
+              echo "$out"
+              exit 0
+            fi
+            gh pr checks "$URL" --watch --fail-fast --interval 20
+            exit $?
+          done
+          echo "::error::Checks never appeared on $URL"
+          exit 1
 
       - name: Squash-merge bump PR
         if: steps.pr.outputs.opened == 'true'
