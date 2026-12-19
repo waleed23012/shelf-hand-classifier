@@ -178,7 +178,8 @@ git push main ──► CI (.github/workflows/ci.yml)
                                       │
                                       ▼
                    gitops-bump.yml (workflow_run after CI succeeds)
-                   rewrites deploy/base/kustomization.yaml newTag
+                   opens a PR rewriting deploy/base/kustomization.yaml newTag
+                   ─► waits for CI checks ─► squash-merges
                                       │
                                       ▼
                    Argo CD sees the commit, applies deploy/base
@@ -192,13 +193,21 @@ git push main ──► CI (.github/workflows/ci.yml)
    to the exact commit.
 2. **GitOps bump** (`.github/workflows/gitops-bump.yml`) runs after CI succeeds
    on `main`, writes the full commit SHA into `deploy/base/kustomization.yaml`
-   and commits. It prefers the `GITOPS_TOKEN` secret (or uses the workflow
-   token when allowed by repo settings).
+   on a `deploy/bump-*` branch, opens a PR with the `GITOPS_TOKEN` secret
+   (a PAT with `repo` scope — PRs opened with `GITHUB_TOKEN` do not trigger
+   workflows), waits for the required checks and squash-merges it. The PR is
+   needed because `main` is protected and requires both CI checks.
 3. **Argo CD** (`deploy/argocd/application.yaml`) has two Applications:
    `shelf-api` (`deploy/base`) and `shelf-slo` (`monitoring`, the PrometheusRule).
    Both auto-sync with `selfHeal` and `prune`.
-4. **Rollback** is just `git revert` of the bump commit — Argo CD rolls the
+4. **Rollback** is just `git revert` of the merged bump commit followed by a PR
+   (or `git revert` + push through the normal PR flow) — Argo CD rolls the
    Deployment back to the previous SHA. Nothing is ever `kubectl apply`-ed by hand.
+
+One-time GitHub setting: add an Actions secret named `GITOPS_TOKEN` with a
+classic PAT that has `repo` scope (Settings → Secrets and variables → Actions).
+It is used only by `gitops-bump.yml` to push the bump branch, open the PR and
+merge it; it is never printed or committed.
 
 ### Files
 
