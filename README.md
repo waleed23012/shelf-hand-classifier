@@ -243,9 +243,14 @@ merge it; it is never printed or committed.
   (`periodSeconds: 5`, `failureThreshold: 60`) because loading DINOv2 on CPU
   takes tens of seconds; readiness and liveness only start after it passes.
   Readiness controls Service endpoints; liveness restarts a hung process.
-* **Resources**: requests `250m` / `768Mi`, limits `1` CPU / `1536Mi`. DINOv2
-  (base, ~86M params) plus PyTorch and FastAPI need ~0.7–1 GiB resident, so the
-  limit is sized to avoid OOM kills while requests let two pods share a node.
+* **Resources**: requests `250m` / `512Mi`, limits `1` CPU / `1Gi`. Measured
+  resident memory is ~390 MiB per warm pod, so 512Mi requests let all four HPA
+  pods plus a rollout surge pod fit on the 8 GiB node next to monitoring and
+  Argo CD; the 1Gi limit leaves headroom for inference activations.
+* **CPU threads**: `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`,
+  `OPENBLAS_NUM_THREADS=1`. Without this PyTorch sees the host's 16 cores and
+  starts 8 threads inside a 1-CPU cgroup — measured **~14 s per image** from
+  thread thrashing versus **~0.9 s** with one thread.
 * **Security**: non-root uid/gid `10001`, `allowPrivilegeEscalation: false`,
   `readOnlyRootFilesystem: true`, all capabilities dropped, `seccompProfile:
   RuntimeDefault`, namespace enforces the `restricted` Pod Security Standard.
@@ -279,8 +284,11 @@ kubectl apply -f deploy/argocd/application.yaml
 ### Demo access
 
 ```bash
-# API through the Envoy Gateway
-kubectl -n shelf port-forward svc/shelf-gateway 8080:80      # see note below
+# API through the Envoy Gateway. Envoy Gateway creates the proxy Service in
+# its own namespace (name suffix is a hash), so look it up: on a cloud cluster
+# its LoadBalancer IP is the Gateway address; on minikube use port-forward:
+kubectl -n envoy-gateway-system port-forward \
+  svc/$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=shelf-gateway -o jsonpath='{.items[0].metadata.name}') 8080:80
 curl http://localhost:8080/health
 curl -F "file=@loadtest/sample_hand.jpg;type=image/jpeg" http://localhost:8080/predict
 curl http://localhost:8080/metrics | grep -E 'http_requests_total|hand_decisions_total'
@@ -298,8 +306,11 @@ kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath="{.data.password}" | base64 -d
 ```
 
-> The exact Envoy proxy Service name is created by Envoy Gateway; find it with
-> `kubectl -n shelf get svc -l gateway.envoyproxy.io/owning-gateway-name=shelf-gateway`.
+> On minikube the Gateway shows `Programmed=False (AddressNotAssigned)` and
+> its Envoy proxy Service stays `LoadBalancer <pending>` because there is no
+> cloud load balancer — `minikube tunnel` would assign an external IP. The
+> port-forward above reaches the same Envoy proxy on port 80, so Gateway API
+> routing (`Gateway` → `HTTPRoute` → `shelf-api`) is exercised exactly the same.
 
 ### SLO
 
