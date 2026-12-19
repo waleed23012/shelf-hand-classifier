@@ -4,7 +4,11 @@ metadata:
   name: shelf-api
   labels: {app: shelf-api}
 spec:
-  replicas: 2
+  # replicas is intentionally omitted: the HPA (hpa.yaml, 2-4) owns the replica
+  # count. With `replicas: 2` in Git, Argo CD's selfHeal fought the HPA during
+  # the first load test (pods created and killed again within 2 s, requests
+  # dropped). Kubernetes defaults to 1 replica on creation; the HPA raises it
+  # to minReplicas=2 within seconds.
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate

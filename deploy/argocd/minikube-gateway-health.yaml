@@ -1,0 +1,37 @@
+# Merge patch for the argocd-cm ConfigMap — needed only on minikube.
+#
+# Envoy Gateway's proxy Service is type LoadBalancer, but minikube has no cloud
+# load balancer, so the Gateway never gets an address and reports
+# Programmed=False (AddressNotAssigned). Argo CD's built-in Gateway health check
+# then keeps the Application in "Progressing" even though the listener is
+# programmed and traffic flows. This health check treats the Gateway as Healthy
+# when the API server accepted it AND a listener reports Programmed=True.
+#
+# Apply once after installing Argo CD:
+#   kubectl -n argocd patch cm argocd-cm --type merge \
+#     --patch-file deploy/argocd/minikube-gateway-health.yaml
+# On a cloud cluster with a real LoadBalancer address, skip this patch.
+data:
+  resource.customizations.health.gateway.networking.k8s.io_Gateway: |
+    hs = {}
+    local accepted = false
+    local programmed = false
+    if obj.status ~= nil then
+      for _, c in ipairs(obj.status.conditions or {}) do
+        if c.type == "Accepted" and c.status == "True" then accepted = true end
+        if c.type == "Programmed" and c.status == "True" then programmed = true end
+      end
+      for _, l in ipairs(obj.status.listeners or {}) do
+        for _, c in ipairs(l.conditions or {}) do
+          if c.type == "Programmed" and c.status == "True" then programmed = true end
+        end
+      end
+    end
+    if accepted and programmed then
+      hs.status = "Healthy"
+      hs.message = "Gateway accepted and listener programmed"
+    else
+      hs.status = "Progressing"
+      hs.message = "Gateway is not programmed yet"
+    end
+    return hs
