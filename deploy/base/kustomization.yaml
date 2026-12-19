@@ -12,4 +12,4 @@ images:
   - name: shelf-hand-classifier
     newName: ghcr.io/waleed23012/shelf-hand-classifier
     # CI updates only newTag: one commit per release (see .github/workflows/gitops-bump.yml).
-    newTag: bdb207cec8b953c0a021ab28073647f995f2feea
+    newTag: 2b1a44a1d32926fa29f3b1a95c99881f402e764e
