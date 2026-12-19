@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Argo CD points at this folder so the SLO rules are GitOps-managed too.
+# values.yaml (Helm inputs) and dashboard.json are ignored by Kustomize.
+resources:
+  - slo-rules.yaml

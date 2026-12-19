@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from PIL import Image, UnidentifiedImageError
-from prometheus_client import Counter, Histogram, make_asgi_app
+from prometheus_client import Counter, Histogram, Info, make_asgi_app
 from pydantic import BaseModel, Field
 
 from src.app.model import HandClassifier
@@ -53,6 +53,9 @@ HAND_DECISIONS = Counter(
     "Predictions by decision (HOLDING, EMPTY or REVIEW)",
     ["decision"],
 )
+# Build info: lets Grafana and alerts say which commit is serving traffic.
+BUILD_INFO = Info("shelf_model", "Shelf hand classifier build information")
+BUILD_INFO.info({"version": MODEL_VERSION})
 
 
 @asynccontextmanager

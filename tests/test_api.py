@@ -137,6 +137,8 @@ def test_same_image_gives_same_prediction(client):
 # 6. Prometheus metrics --------------------------------------------------------
 
 def test_metrics_endpoint_exposes_service_metrics(client):
+    from src.app.main import MODEL_VERSION
+
     assert post_image(client, make_image()).status_code == 200
     assert client.get("/health").status_code == 200
 
@@ -150,6 +152,7 @@ def test_metrics_endpoint_exposes_service_metrics(client):
     assert "hand_holding_probability_count" in body
     assert "hand_holding_probability_bucket{" in body
     assert "hand_decisions_total{" in body
+    assert f'shelf_model_info{{version="{MODEL_VERSION}"}} 1.0' in body
 
 
 def test_metrics_scrape_is_not_counted_as_traffic(client):
