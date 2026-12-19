@@ -50,18 +50,24 @@ spec:
             # fit on the 8 GiB node next to monitoring and Argo CD.
             requests: {cpu: 250m, memory: 512Mi}
             limits: {cpu: "1", memory: 1Gi}
+          # timeoutSeconds is 3 (default is 1): under CPU saturation a probe
+          # can queue behind model startup of a neighbour pod and the default
+          # 1 s timed out, marking healthy pods unready.
           startupProbe:
-            # Model load takes 10-40 s on CPU: allow up to 5 min before liveness starts.
+            # Model load takes 10-90 s on CPU: allow up to 5 min before liveness starts.
             httpGet: {path: /health, port: http}
             periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 60
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
           securityContext:
             allowPrivilegeEscalation: false

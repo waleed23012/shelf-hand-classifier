@@ -6,6 +6,7 @@ POST /predict  -> upload a hand-crop image, get holding/empty + a decision
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import time
@@ -16,6 +17,7 @@ from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
 from PIL import Image, UnidentifiedImageError
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, Info, generate_latest
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from src.app.model import HandClassifier
 
@@ -26,7 +28,10 @@ DEFAULT_THRESHOLD = float(os.getenv("REVIEW_THRESHOLD", "0.70"))
 # Set at image build time (Dockerfile ARG GIT_SHA), so /health says which code is running.
 MODEL_VERSION = os.getenv("GIT_SHA", "dev")
 
-state: dict = {"model": None}
+# infer_lock serialises inference per pod (one CPU each, so parallel requests
+# would only fight for the same core) while keeping the event loop free.
+# Created in lifespan (or lazily) so it is bound to the loop that uses it.
+state: dict = {"model": None, "infer_lock": None}
 
 # Prometheus metrics, scraped from /metrics (see deploy/base/servicemonitor.yaml).
 HTTP_REQUESTS = Counter(
@@ -60,6 +65,7 @@ BUILD_INFO.info({"version": MODEL_VERSION})
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    state["infer_lock"] = asyncio.Lock()
     # Tests set state["model"] to a fake before startup, so only load if empty.
     if state["model"] is None:
         state["model"] = HandClassifier.load()
@@ -172,7 +178,18 @@ async def predict(
     if min(image.size) < MIN_SIDE_PX:
         raise HTTPException(status_code=422, detail=f"Image smaller than {MIN_SIDE_PX}px")
 
-    result = model.predict(image.convert("RGB"))
+    # Inference is CPU-bound (~1 s per image on a 1-CPU pod). Run it in a worker
+    # thread so the event loop keeps serving /health: doing it inline blocked
+    # the loop, readiness and liveness probes timed out under load, and every
+    # pod dropped out of the Service at once (observed in the second k6 run).
+    # The lock lets one inference run at a time per pod; extra requests wait in
+    # the event loop (which stays free for probes) instead of fighting for the
+    # single CPU core.
+    lock = state.get("infer_lock")
+    if lock is None:
+        lock = state["infer_lock"] = asyncio.Lock()
+    async with lock:
+        result = await run_in_threadpool(model.predict, image.convert("RGB"))
     HAND_PROBABILITY.observe(result.prob_holding)
 
     if result.confidence < threshold:

@@ -161,6 +161,68 @@ def test_metrics_scrape_is_not_counted_as_traffic(client):
     assert 'path="/metrics"' not in body
 
 
+def test_health_answers_while_inference_is_running():
+    """Inference runs in a worker thread; /health must not wait for it.
+
+    Regression test for the k6 failure where the event loop was blocked inside
+    model.predict, readiness probes timed out and pods left the Service.
+    """
+    import asyncio
+    import threading
+    import time
+
+    import httpx
+
+    from src.app import main
+    from src.app.model import Prediction
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingModel:
+        mlflow_run_id = None
+
+        def predict(self, image):
+            started.set()
+            release.wait(timeout=5)
+            return Prediction(label="empty", confidence=0.9, prob_holding=0.1)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            predict_task = asyncio.create_task(
+                ac.post("/predict", files={"file": ("hand.jpg", make_image(), JPEG)})
+            )
+            for _ in range(200):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set(), "predict never reached the model"
+            t0 = time.perf_counter()
+            health = await asyncio.wait_for(ac.get("/health"), timeout=1.0)
+            elapsed = time.perf_counter() - t0
+            still_blocked = not predict_task.done()
+            release.set()
+            predicted = await predict_task
+            return health, elapsed, still_blocked, predicted
+
+    previous_model = main.state["model"]
+    previous_lock = main.state.get("infer_lock")
+    main.state["model"] = BlockingModel()
+    main.state["infer_lock"] = None
+    try:
+        health, elapsed, still_blocked, predicted = asyncio.run(scenario())
+    finally:
+        main.state["model"] = previous_model
+        main.state["infer_lock"] = previous_lock
+
+    assert health.status_code == 200
+    assert still_blocked, "health waited for the inference to finish"
+    assert elapsed < 1.0
+    assert predicted.status_code == 200
+    assert predicted.json()["decision"] == "EMPTY"
+
+
 # Optional: real DINOv2 end to end (slow, downloads ~350 MB). Run with RUN_SLOW=1.
 
 @pytest.mark.skipif(os.getenv("RUN_SLOW") != "1", reason="set RUN_SLOW=1 to run")
