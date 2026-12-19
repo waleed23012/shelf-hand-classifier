@@ -196,7 +196,9 @@ git push main ──► CI (.github/workflows/ci.yml)
    on a `deploy/bump-*` branch, opens a PR with the `GITOPS_TOKEN` secret
    (a PAT with `repo` scope — PRs opened with `GITHUB_TOKEN` do not trigger
    workflows), waits for the required checks and squash-merges it. The PR is
-   needed because `main` is protected and requires both CI checks.
+   needed because `main` is protected and requires both CI checks. The commit
+   title starts with `deploy: `, and `gitops-bump.yml` ignores such commits, so
+   a bump never triggers another bump.
 3. **Argo CD** (`deploy/argocd/application.yaml`) has two Applications:
    `shelf-api` (`deploy/base`) and `shelf-slo` (`monitoring`, the PrometheusRule).
    Both auto-sync with `selfHeal` and `prune`.
