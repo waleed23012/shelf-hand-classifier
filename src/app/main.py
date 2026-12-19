@@ -12,9 +12,9 @@ import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
 from PIL import Image, UnidentifiedImageError
-from prometheus_client import Counter, Histogram, Info, make_asgi_app
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, Info, generate_latest
 from pydantic import BaseModel, Field
 
 from src.app.model import HandClassifier
@@ -89,7 +89,11 @@ async def record_http_metrics(request, call_next):
 
 
 # Prometheus scrapes this endpoint (ServiceMonitor in deploy/base).
-app.mount("/metrics", make_asgi_app())
+# A plain route (not app.mount) so GET /metrics answers 200 directly instead of
+# redirecting 307 to /metrics/ — simpler for Prometheus, curl and Envoy.
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 def _openapi_with_file_picker() -> dict:

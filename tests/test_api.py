@@ -142,7 +142,7 @@ def test_metrics_endpoint_exposes_service_metrics(client):
     assert post_image(client, make_image()).status_code == 200
     assert client.get("/health").status_code == 200
 
-    resp = client.get("/metrics")
+    resp = client.get("/metrics", follow_redirects=False)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/plain")
     body = resp.text
