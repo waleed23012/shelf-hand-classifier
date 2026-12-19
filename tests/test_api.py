@@ -161,6 +161,83 @@ def test_metrics_scrape_is_not_counted_as_traffic(client):
     assert 'path="/metrics"' not in body
 
 
+def test_event_loop_stays_free_while_inference_is_running():
+    """Inference runs in a worker thread, so the event loop keeps serving.
+
+    Regression test for the k6 failure where the event loop was blocked inside
+    model.predict, readiness probes timed out and pods left the Service.
+    """
+    import asyncio
+    import threading
+    import time
+
+    from fastapi import UploadFile
+    from starlette.datastructures import Headers
+
+    from src.app import main
+    from src.app.model import Prediction
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingModel:
+        mlflow_run_id = None
+
+        def predict(self, image):
+            started.set()
+            release.wait(timeout=5)
+            return Prediction(label="empty", confidence=0.9, prob_holding=0.1)
+
+    async def scenario():
+        ticks = 0
+        stop = False
+
+        async def heartbeat():
+            nonlocal ticks
+            while not stop:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        upload = UploadFile(
+            file=io.BytesIO(make_image()),
+            filename="hand.jpg",
+            headers=Headers({"content-type": JPEG}),
+        )
+        heartbeat_task = asyncio.create_task(heartbeat())
+        predict_task = asyncio.create_task(main.predict(file=upload, threshold=0.7))
+        for _ in range(200):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set(), "predict never reached the model"
+        t0 = time.perf_counter()
+        before = ticks
+        await asyncio.sleep(0.3)  # can only return promptly if the loop is free
+        elapsed = time.perf_counter() - t0
+        ticks_during = ticks - before
+        still_blocked = not predict_task.done()
+        release.set()
+        predicted = await predict_task
+        stop = True
+        await heartbeat_task
+        return ticks_during, elapsed, still_blocked, predicted
+
+    previous_model = main.state["model"]
+    previous_lock = main.state.get("infer_lock")
+    main.state["model"] = BlockingModel()
+    main.state["infer_lock"] = None
+    try:
+        ticks_during, elapsed, still_blocked, predicted = asyncio.run(scenario())
+    finally:
+        main.state["model"] = previous_model
+        main.state["infer_lock"] = previous_lock
+
+    assert still_blocked, "predict finished before the model was released"
+    assert ticks_during >= 5, "event loop was blocked while inference was running"
+    assert elapsed < 1.0
+    assert predicted.decision == "EMPTY"
+
+
 # Optional: real DINOv2 end to end (slow, downloads ~350 MB). Run with RUN_SLOW=1.
 
 @pytest.mark.skipif(os.getenv("RUN_SLOW") != "1", reason="set RUN_SLOW=1 to run")

@@ -243,7 +243,17 @@ merge it; it is never printed or committed.
 * **Probes** all hit `GET /health`. `startupProbe` allows up to 5 minutes
   (`periodSeconds: 5`, `failureThreshold: 60`) because loading DINOv2 on CPU
   takes tens of seconds; readiness and liveness only start after it passes.
-  Readiness controls Service endpoints; liveness restarts a hung process.
+  Readiness controls Service endpoints; liveness restarts a hung process. All
+  probes use `timeoutSeconds: 3`: with the 1 s default, probes timed out while
+  another pod was loading its model on the same CPU-starved node.
+* **Non-blocking inference**: `POST /predict` awaits
+  `run_in_threadpool(model.predict, ...)` behind a per-pod `asyncio.Lock`
+  instead of calling the CPU-bound model inline in the `async def` handler.
+  The second load test showed why: inline inference blocked the event loop,
+  `/health` took longer than the 1 s probe timeout, readiness failed on every
+  busy pod at once, the Service had no ready endpoints and 41% of requests
+  failed. With the worker thread the event loop keeps answering probes while
+  one image at a time is classified.
 * **Resources**: requests `250m` / `512Mi`, limits `1` CPU / `1Gi`. Measured
   resident memory is ~390 MiB per warm pod, so 512Mi requests let all four HPA
   pods plus a rollout surge pod fit on the 8 GiB node next to monitoring and
