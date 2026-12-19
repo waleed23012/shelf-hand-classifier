@@ -134,6 +134,30 @@ def test_same_image_gives_same_prediction(client):
     assert first == second
 
 
+# 6. Prometheus metrics --------------------------------------------------------
+
+def test_metrics_endpoint_exposes_service_metrics(client):
+    assert post_image(client, make_image()).status_code == 200
+    assert client.get("/health").status_code == 200
+
+    resp = client.get("/metrics")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/plain")
+    body = resp.text
+    assert 'http_requests_total{method="POST",path="/predict",status="200"}' in body
+    assert 'http_requests_total{method="GET",path="/health",status="200"}' in body
+    assert 'http_request_duration_seconds_bucket{le="' in body
+    assert "hand_holding_probability_count" in body
+    assert "hand_holding_probability_bucket{" in body
+    assert "hand_decisions_total{" in body
+
+
+def test_metrics_scrape_is_not_counted_as_traffic(client):
+    client.get("/metrics")
+    body = client.get("/metrics").text
+    assert 'path="/metrics"' not in body
+
+
 # Optional: real DINOv2 end to end (slow, downloads ~350 MB). Run with RUN_SLOW=1.
 
 @pytest.mark.skipif(os.getenv("RUN_SLOW") != "1", reason="set RUN_SLOW=1 to run")

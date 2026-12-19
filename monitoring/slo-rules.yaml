@@ -1,0 +1,33 @@
+# One SLO for the shelf hand classifier, expressed as recording rules + alerts.
+# SLO: 99% of /predict requests succeed, and p95 latency stays under 2 s
+# (CPU-only DINOv2 inference; the 300 ms target from the churn example is for a
+# tabular model and would be dishonest for a vision backbone on this laptop).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shelf-api-slo
+  namespace: shelf
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: shelf-api-slo
+      rules:
+        - record: shelf:availability:ratio_5m
+          expr: |
+            sum(rate(http_requests_total{path="/predict",status!~"5.."}[5m]))
+            / sum(rate(http_requests_total{path="/predict"}[5m]))
+        - record: shelf:latency_p95_5m
+          expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{path="/predict"}[5m])))
+        - alert: ShelfApiAvailabilitySLOBreach
+          expr: shelf:availability:ratio_5m < 0.99
+          for: 2m
+          labels: {severity: page}
+          annotations:
+            summary: "Fewer than 99% of /predict requests succeed"
+            runbook: "Check the latest rollout in Argo CD; roll back with git revert if it started after a release."
+        - alert: ShelfApiLatencySLOBreach
+          expr: shelf:latency_p95_5m > 2
+          for: 2m
+          labels: {severity: ticket}
+          annotations:
+            summary: "p95 latency of /predict is above 2 s"

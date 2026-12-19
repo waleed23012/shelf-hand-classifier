@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import io
 import os
+import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from PIL import Image, UnidentifiedImageError
+from prometheus_client import Counter, Histogram, make_asgi_app
 from pydantic import BaseModel, Field
 
 from src.app.model import HandClassifier
@@ -26,6 +28,32 @@ MODEL_VERSION = os.getenv("GIT_SHA", "dev")
 
 state: dict = {"model": None}
 
+# Prometheus metrics, scraped from /metrics (see deploy/base/servicemonitor.yaml).
+HTTP_REQUESTS = Counter(
+    "http_requests_total",
+    "HTTP requests handled by the API",
+    ["method", "path", "status"],
+)
+HTTP_REQUEST_DURATION = Histogram(
+    "http_request_duration_seconds",
+    "HTTP request latency in seconds",
+    ["method", "path"],
+    buckets=(0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0),
+)
+HAND_PROBABILITY = Histogram(
+    "hand_holding_probability",
+    "Distribution of predicted P(holding) for /predict requests",
+    buckets=(
+        0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5,
+        0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95,
+    ),
+)
+HAND_DECISIONS = Counter(
+    "hand_decisions_total",
+    "Predictions by decision (HOLDING, EMPTY or REVIEW)",
+    ["decision"],
+)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,6 +64,29 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Shelf Hand Classifier", version="1.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def record_http_metrics(request, call_next):
+    """Count every request and time it, labelled by route (not raw URL)."""
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        path = getattr(route, "path", None) or request.url.path
+        # Scraping /metrics must not count as user traffic.
+        if path != "/metrics" and not path.startswith("/metrics/"):
+            elapsed = time.perf_counter() - started
+            HTTP_REQUESTS.labels(request.method, path, str(status_code)).inc()
+            HTTP_REQUEST_DURATION.labels(request.method, path).observe(elapsed)
+
+
+# Prometheus scrapes this endpoint (ServiceMonitor in deploy/base).
+app.mount("/metrics", make_asgi_app())
 
 
 def _openapi_with_file_picker() -> dict:
@@ -115,11 +166,13 @@ async def predict(
         raise HTTPException(status_code=422, detail=f"Image smaller than {MIN_SIDE_PX}px")
 
     result = model.predict(image.convert("RGB"))
+    HAND_PROBABILITY.observe(result.prob_holding)
 
     if result.confidence < threshold:
         decision = "REVIEW"
     else:
         decision = result.label.upper()
+    HAND_DECISIONS.labels(decision).inc()
 
     return PredictResponse(
         label=result.label,

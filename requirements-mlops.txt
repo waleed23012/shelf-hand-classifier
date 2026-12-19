@@ -1,0 +1,7 @@
+# Extra tools for the Lab 5 drift report (local/CI only, not in the API image).
+# Usage: pip install -r requirements-mlops.txt
+-r requirements.txt
+evidently==0.7.23
+# Evidently 0.7.x imports pandas.core.dtypes.common.infer_dtype_from_object,
+# which pandas 3.x removed, so keep pandas on the 2.x line for the drift tool.
+pandas==2.3.3

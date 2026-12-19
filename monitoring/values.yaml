@@ -1,0 +1,65 @@
+# Slim kube-prometheus-stack values for minikube (one 6 GB node).
+# Only what this lab needs: Prometheus, Grafana and the ServiceMonitor/
+# PrometheusRule CRDs. Alertmanager, default rules and admission webhooks are
+# off so the monitoring stack leaves memory for the model pods.
+
+grafana:
+  adminPassword: change-me-in-class
+  defaultDashboardsEnabled: false
+  persistence:
+    enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 300m, memory: 256Mi}
+  # No update checks or phone-home calls from the cluster
+  grafana.ini:
+    analytics:
+      check_for_updates: false
+      check_for_plugin_updates: false
+      reporting_enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    resources:
+      requests: {cpu: 200m, memory: 512Mi}
+      limits: {cpu: 700m, memory: 1Gi}
+
+# Not needed for this lab: the SLO alerts are visible in Prometheus /alerts.
+alertmanager:
+  enabled: false
+
+# The lab's SLO is the only alert group we ship; drop the ~200 default rules.
+defaultRules:
+  create: false
+
+# Control-plane components expose metrics on minikube only with extra setup.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 100Mi}
+    limits: {cpu: 200m, memory: 256Mi}
+
+kube-state-metrics:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 100m, memory: 128Mi}
+
+prometheus-node-exporter:
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
