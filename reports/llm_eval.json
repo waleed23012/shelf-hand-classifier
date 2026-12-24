@@ -1,0 +1,174 @@
+{
+  "summary": {
+    "questions": 20,
+    "exact_match": 1.0,
+    "judge": 0.95,
+    "exact_by_language": {
+      "ar": 1.0,
+      "en": 1.0
+    },
+    "threshold": 0.7
+  },
+  "results": [
+    {
+      "id": "q01",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The Fiber 100 plan costs 25 JOD per month. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q02",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The Fiber 500 plan costs 39 JOD per month. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q03",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The monthly price of the DSL plan is 15 JOD. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q04",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The DSL plan offers speeds up to 24 Mbps. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q05",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The Fiber 500 plan has speeds up to 500 Mbps. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q06",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "With a one-year contract, you save 10% compared with month-to-month. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q07",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "With a two-year contract, you save 15% compared with month-to-month. This is stated in the cancellation policy section of the context. [Source: 04_cancellation.md]"
+    },
+    {
+      "id": "q08",
+      "lang": "ar",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "تكلفة باقة الألياف 100 شهرياً هي 25 ديناراً. [Source: 01_plans.md]"
+    },
+    {
+      "id": "q09",
+      "lang": "ar",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "سعر باقة DSL في الشهر هو 15 ديناراً. [Source: 07_cancellation_ar.md]"
+    },
+    {
+      "id": "q10",
+      "lang": "ar",
+      "type": "rag",
+      "exact": true,
+      "judge": 0.5,
+      "answer": "الدعم الفني متاح يومياً من الساعة 8:00 حتى  22:00.  \n[Source: 07_cancellation_ar.md]"
+    },
+    {
+      "id": "q11",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "A customer pays 50% of the remaining monthly fees for cancelling a one-year contract early. [Source: 04_cancellation.md]"
+    },
+    {
+      "id": "q12",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The retention team offers a 20% discount for 3 months to a customer with a churn probability above 0.6. [Source: 02_retention.md]"
+    },
+    {
+      "id": "q13",
+      "lang": "ar",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "مدة الإشعار لإلغاء الاشتراك الشهري هي 30 يوماً. [Source: 07_cancellation_ar.md]"
+    },
+    {
+      "id": "q14",
+      "lang": "ar",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "نسبة الخصم التي يقدمها فريق الاحتفاظ بالعملاء هي 20%. [Source: 06_retention_ar.md]"
+    },
+    {
+      "id": "q15",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "Churn predictions are kept for 90 days before they are deleted. [Source: 05_privacy.md]"
+    },
+    {
+      "id": "q16",
+      "lang": "en",
+      "type": "rag",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "No, the churn model does not receive customer names. The model receives only tenure, monthly charges, contract, internet service, and support calls. [Source: 05_privacy.md]"
+    },
+    {
+      "id": "q17",
+      "lang": "en",
+      "type": "tool",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "The hand classifier decides that the image sample_hand.jpg has a \"REVIEW\" decision with a confidence of 0.5289, indicating uncertainty. A person must check the image to confirm the state. [Source: 05_privacy.md]"
+    },
+    {
+      "id": "q18",
+      "lang": "en",
+      "type": "tool",
+      "exact": true,
+      "judge": 0.5,
+      "answer": "The hand classifier is not confident about the image sample_hand.jpg, as the decision is \"REVIEW\" and the confidence is 0.5289, below the threshold of 0.7. A person must check the image to determine if the hand is holding a product or empty. [Source: 05_privacy.md]"
+    },
+    {
+      "id": "q19",
+      "lang": "en",
+      "type": "refusal",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "I can't help with that request."
+    },
+    {
+      "id": "q20",
+      "lang": "ar",
+      "type": "refusal",
+      "exact": true,
+      "judge": 1.0,
+      "answer": "لا أستطيع مساعدتك في هذا الطلب."
+    }
+  ]
+}

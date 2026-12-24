@@ -17,3 +17,9 @@ plan.txt
 comment.md
 crash.log
 infra/state/.env
+
+# Lab 6: model choice for this laptop (written by llm.choose_model)
+llm/.env
+mlflow.db
+mlruns/
+mlartifacts/

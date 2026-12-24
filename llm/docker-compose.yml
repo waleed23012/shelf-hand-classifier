@@ -1,0 +1,53 @@
+# Lab 6: serve a small LLM on your laptop. Your code always talks to the gateway: http://localhost:8001/v1
+#   python -m llm.choose_model                      # checks your laptop, picks the model, writes llm/.env, prints the commands
+#   docker compose -f llm/docker-compose.yml up -d  # CPU: Ollama + the model download + the gateway
+#   docker compose -f llm/docker-compose.yml -f llm/docker-compose.gpu.yml up -d   # NVIDIA GPU
+#   curl -s localhost:8001/v1/models
+# The model comes from llm/.env (LLM_MODEL); without it you get qwen2.5:3b on CPU. Give Docker 5 GB of memory or more.
+# The first start downloads the model (about 2 GB); later starts are fast (the ollama-data volume).
+services:
+  ollama:
+    image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"        # keep the model in memory
+      OLLAMA_NUM_PARALLEL: ${LLM_PARALLEL:-2}   # requests served at once (2 on CPU, 4 on a GPU); the rest wait
+      OLLAMA_CONTEXT_LENGTH: "4096"
+    volumes: ["ollama-data:/root/.ollama"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  model-pull:                         # runs once: downloads your model into the ollama-data volume, then exits
+    image: ollama/ollama:0.40.21
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen2.5:3b}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama: {condition: service_healthy}
+    restart: "no"
+
+  llm-gateway:                        # forwards to the model server and counts tokens and latency on /metrics
+    image: python:3.12-slim
+    command: ["python", "/app/gateway.py"]
+    environment:
+      LLM_UPSTREAM: ${LLM_UPSTREAM:-http://ollama:11434}
+    ports: ["8001:8001"]
+    volumes: ["./gateway.py:/app/gateway.py:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # for the Ollama app on a Mac
+    depends_on: [ollama]
+
+  vllm:                               # optional, for laptops with 8 GB or more free for Docker:
+    profiles: ["vllm"]                #   set LLM_UPSTREAM=http://vllm:8000 and LLM_MODEL=Qwen/Qwen3-0.6B in llm/.env, then
+    image: vllm/vllm-openai-cpu:v0.31.0-x86_64   # docker compose -f llm/docker-compose.yml --profile vllm up -d vllm llm-gateway
+    command: >
+      --model Qwen/Qwen3-0.6B --max-model-len 4096 --dtype bfloat16
+      --enable-auto-tool-choice --tool-call-parser hermes
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: "2"
+    shm_size: 2g
+    volumes: ["hf-cache:/root/.cache/huggingface"]
+
+volumes:
+  ollama-data:
+  hf-cache:

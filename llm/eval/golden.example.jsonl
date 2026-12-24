@@ -1,0 +1,3 @@
+{"id": "q01", "lang": "en", "type": "rag", "question": "How much does the Fiber 100 plan cost per month?", "expected": ["25"]}
+{"id": "q02", "lang": "en", "type": "rag", "question": "What speed does the DSL plan offer?", "expected": ["24"]}
+{"id": "q16", "lang": "ar", "type": "rag", "question": "كم تكلفة باقة الألياف 100 شهرياً؟", "expected": ["25"]}

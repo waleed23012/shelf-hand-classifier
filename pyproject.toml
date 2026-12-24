@@ -10,3 +10,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
 ignore = ["B008"]  # FastAPI uses File()/Query() as default arguments by design
+
+[tool.ruff.lint.per-file-ignores]
+# Lab 6 files come from the course starter, which uses longer lines
+"llm/**" = ["E501", "B905"]

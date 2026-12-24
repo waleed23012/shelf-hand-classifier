@@ -1,0 +1,40 @@
+# Lab 6, Part 2 Option B (local): build the LLM image (Ollama with qwen2.5:3b baked in) and push it to GHCR.
+# No cloud account needed. You then run this exact image on your laptop with the same size as the
+# cloud option (2 vCPU, 4 GiB) and benchmark it. Using Azure (Option A)? Use llm-deploy.yml instead.
+name: llm-image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["llm/Dockerfile", ".github/workflows/llm-image.yml"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space (the LLM image is about 12 GB unpacked)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Image name from the commit
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-llm:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - name: Build and push (the model download makes the first build slow)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -f llm/Dockerfile -t "$IMAGE" llm
+          docker push "$IMAGE"
+      - name: Where to find it
+        run: |
+          {
+            echo "### LLM image pushed"
+            echo "\`$IMAGE\`"
+            echo
+            echo "Run it on your laptop at the cloud size:"
+            echo "\`docker run -d --name ai381-llm --cpus 2 --memory 4g --restart unless-stopped -p 8003:11434 $IMAGE\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
