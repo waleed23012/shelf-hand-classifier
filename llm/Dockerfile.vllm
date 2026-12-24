@@ -1,0 +1,10 @@
+# Lab 6 (optional): the vLLM server as one container, with the model baked in. Needs about 7 GB of memory,
+# so it does NOT fit the 2 vCPU / 4 GiB cloud size; use llm/Dockerfile (Ollama) for Part 2.
+#   docker build -f llm/Dockerfile.vllm -t ai381-llm-vllm:local llm
+#   docker run --rm --shm-size 2g -p 8000:8000 ai381-llm-vllm:local
+FROM vllm/vllm-openai-cpu:v0.31.0-x86_64
+ENV HF_HOME=/opt/hf
+RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen3-0.6B')"
+ENV HF_HUB_OFFLINE=1 VLLM_CPU_KVCACHE_SPACE=2
+EXPOSE 8000
+CMD ["--model", "Qwen/Qwen3-0.6B", "--max-model-len", "4096", "--dtype", "bfloat16", "--enable-auto-tool-choice", "--tool-call-parser", "hermes", "--port", "8000"]

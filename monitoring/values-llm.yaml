@@ -1,0 +1,12 @@
+# Lab 6: let Prometheus (inside minikube) scrape the LLM gateway running on your laptop, so Grafana can show token usage and latency.
+#   helm upgrade monitoring prometheus-community/kube-prometheus-stack -n monitoring -f monitoring/values.yaml -f monitoring/values-llm.yaml --wait
+# host.minikube.internal is minikube's name for "your laptop". The gateway (llm/gateway.py) publishes /metrics on port 8001,
+# with the same metric names whichever server (Ollama or vLLM) and model you run.
+prometheus:
+  prometheusSpec:
+    additionalScrapeConfigs:
+      - job_name: llm-gateway
+        metrics_path: /metrics
+        scrape_interval: 15s
+        static_configs:
+          - targets: ["host.minikube.internal:8001"]

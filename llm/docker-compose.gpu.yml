@@ -1,0 +1,13 @@
+# Lab 6: add this file to run the model on your NVIDIA GPU (Docker Desktop with WSL 2 on Windows, or the NVIDIA
+# Container Toolkit on Linux). python -m llm.choose_model tells you when to use it.
+#   docker compose -f llm/docker-compose.yml -f llm/docker-compose.gpu.yml up -d
+#   docker compose -f llm/docker-compose.yml exec ollama ollama ps     # PROCESSOR should say 100% GPU
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
