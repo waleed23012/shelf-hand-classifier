@@ -95,3 +95,64 @@ demand Kubernetes itself.
   - Container Registry Basic: $0.1666/day
   - Azure Container Apps: active vCPU $0.000024/s, active memory
     $0.000003/GiB-s, requests $0.40/1M
+
+---
+
+# Lab 6: cost of serving our own LLM
+
+## Benchmark
+
+`python -m llm.benchmark`: 8 streaming requests per level, up to 128 tokens each, temperature 0.
+TTFT is the time to first token. Measured on 25 Dec 2026.
+
+| Run | Concurrency | TTFT median (s) | TTFT worst (s) | Tokens/s (all requests) | $ per 1M tokens |
+|---|---:|---:|---:|---:|---:|
+| Laptop GPU, 2 parallel slots (100% on GPU) | 1 | 0.05 | 0.07 | 50.7 | n/a |
+| Laptop GPU, 2 parallel slots (100% on GPU) | 4 | 1.81 | 1.86 | 93.1 | n/a |
+| Cloud size, 2 vCPU and 4 GiB, CPU only | 1 | 0.64 | 0.90 | 2.0 | **29.47** |
+| Cloud size, 2 vCPU and 4 GiB, CPU only | 4 | 68.08 | 71.20 | 2.9 | **20.41** |
+
+* **Laptop:** `qwen3:4b-instruct` with Ollama on an NVIDIA RTX 4050 Laptop GPU (6 GB).
+* **Cloud size:** `qwen2.5:3b` in the image built by GitHub Actions
+  (`ghcr.io/waleed23012/shelf-hand-classifier-llm:4ad4988`), run on the same laptop with
+  `--cpus 2 --memory 4g` (Option B). The CPU is an Intel i7-13620H, so a real cloud vCPU may be slower.
+* The two runs use different models, so this compares two setups, not only two machines.
+
+### Why 2 parallel slots on the laptop
+
+The default for a GPU is 4 slots. Each slot reserves memory for its own context, so the model no
+longer fitted in 6 GB and Ollama put 23% of it on the CPU:
+
+| Parallel slots | Placement | Tokens/s at 1 | Tokens/s at 4 | TTFT worst at 4 (s) |
+|---:|---|---:|---:|---:|
+| 4 (default) | 77% GPU, 23% CPU | 24.8 | 19.0 | 25.33 |
+| 2 (used) | 100% GPU | 50.7 | 93.1 | 1.86 |
+
+## Cost per million tokens
+
+`price per hour / (tokens per second x 3600) x 1,000,000`
+
+The price is **$0.216 per hour** for 2 vCPU and 4 GiB on Azure Container Apps while running, from the
+rates listed above: 2 x $0.000024 x 3600 + 4 x $0.000003 x 3600.
+
+That gives **$29.47** per million tokens with one user and **$20.41** with four, if the server is busy
+the whole hour. Idle time makes each token more expensive.
+
+* Two CPU cores produce only 2 to 3 tokens per second, and the hourly price does not change, so slow
+  serving is what makes the tokens expensive.
+* With four users the server produces slightly more tokens in total, so each one is cheaper. But it
+  serves two requests at a time and the others wait in the queue: the first word took 68 s (median).
+  That is too slow for a chat, so this size only suits a demo or offline work.
+
+## Cold start
+
+Scale to zero costs nothing while idle, but the first request waits: the server answered
+`/v1/models` after 4.7 s, and the first chat answer took 16.0 s more because the model still had to
+load into memory, about 21 s in total. The image was already on the laptop; in the cloud, pulling it
+(several GB) comes on top.
+
+## When a hosted API is cheaper
+
+A hosted API is cheaper when traffic is low or irregular, because it charges only for the tokens used,
+while our server costs $0.216 for every running hour however few tokens it produces; our own server
+makes sense when it stays busy, or when the data must not leave our infrastructure.

@@ -38,6 +38,22 @@ def test_agent_calls_the_hand_classifier_tool(monkeypatch):
     assert "HOLDING" in out["answer"]
 
 
+def test_repeated_identical_tool_calls_run_only_once(monkeypatch):
+    runs = []
+    monkeypatch.setattr(agent, "classify_hand", lambda image: runs.append(image) or RESULT)
+    client = FakeClient()
+    create = client._create
+
+    def repeat(**kwargs):
+        reply = create(**kwargs)
+        reply.choices[0].message.tool_calls = (reply.choices[0].message.tool_calls or []) * 5
+        return reply
+
+    client.chat.completions.create = repeat
+    out = agent.answer("Is the hand in sample_hand.jpg holding a product?", client=client)
+    assert runs == ["sample_hand.jpg"] and len(out["tool_calls"]) == 1
+
+
 def test_agent_survives_when_the_ml_service_is_down(monkeypatch):
     def down(image):
         raise OSError("connection refused")
