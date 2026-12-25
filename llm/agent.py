@@ -125,6 +125,7 @@ def answer(question: str, client=None, model: str | None = None) -> dict:
         {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
     ]
     tool_calls = []
+    seen = {}  # a small model may ask for the same call many times in one reply: run it once and reuse the result
 
     for _ in range(3):  # at most three rounds: the model may call the tool once, then answers
         reply = client.chat.completions.create(
@@ -141,13 +142,15 @@ def answer(question: str, client=None, model: str | None = None) -> dict:
         ]
         messages.append({"role": "assistant", "content": msg.content or "", "tool_calls": calls})
         for call in msg.tool_calls:
-            args = json.loads(call.function.arguments or "{}")
-            try:
-                result = classify_hand(**args)
-            except (OSError, TypeError, ValueError) as e:  # service down, wrong arguments: tell the model, do not crash
-                result = {"error": f"the hand classifier could not answer: {e}"}
-            tool_calls.append({"name": call.function.name, "arguments": args, "result": result})
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+            key = call.function.arguments or "{}"
+            if key not in seen:
+                args = json.loads(key)
+                try:
+                    seen[key] = classify_hand(**args)
+                except (OSError, TypeError, ValueError) as e:  # service down, wrong arguments: tell the model, do not crash
+                    seen[key] = {"error": f"the hand classifier could not answer: {e}"}
+                tool_calls.append({"name": call.function.name, "arguments": args, "result": seen[key]})
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(seen[key])})
     return {"answer": "I could not finish. Please try again.", "sources": [h.source for h in hits], "tool_calls": tool_calls}
 
 

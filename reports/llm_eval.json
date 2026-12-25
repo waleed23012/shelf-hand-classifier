@@ -2,10 +2,10 @@
   "summary": {
     "questions": 20,
     "exact_match": 1.0,
-    "judge": 0.95,
+    "judge": 0.975,
     "exact_by_language": {
-      "ar": 1.0,
-      "en": 1.0
+      "en": 1.0,
+      "ar": 1.0
     },
     "threshold": 0.7
   },
@@ -144,15 +144,15 @@
       "type": "tool",
       "exact": true,
       "judge": 1.0,
-      "answer": "The hand classifier decides that the image sample_hand.jpg has a \"REVIEW\" decision with a confidence of 0.5289, indicating uncertainty. A person must check the image to confirm the state. [Source: 05_privacy.md]"
+      "answer": "The hand classifier decides that the hand is empty with a confidence of 74.81%. The decision is \"EMPTY\" based on a threshold of 0.7. [Source: 05_privacy.md]"
     },
     {
       "id": "q18",
       "lang": "en",
       "type": "tool",
       "exact": true,
-      "judge": 0.5,
-      "answer": "The hand classifier is not confident about the image sample_hand.jpg, as the decision is \"REVIEW\" and the confidence is 0.5289, below the threshold of 0.7. A person must check the image to determine if the hand is holding a product or empty. [Source: 05_privacy.md]"
+      "judge": 1.0,
+      "answer": "The hand classifier is confident that the image sample_hand.jpg shows an empty hand with a confidence of 74.81%. The decision is \"EMPTY\", and the model is certain beyond the 0.7 threshold. [Source: classify_hand]"
     },
     {
       "id": "q19",
